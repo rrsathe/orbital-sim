@@ -7,8 +7,44 @@
 @source not '../../target';
 
 @theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    /* Deep Space & Mission Control Surfaces (George Railean Dribbble Palette) */
+    --color-void-950: #030304;
+    --color-void-900: #06090c;
+    --color-slate-panel: #133848;
+    --color-slate-border: #213947;
+    --color-slate-muted: #353634;
+
+    /* Cool Metallic Neutrals */
+    --color-text-muted: #5a5b5e;
+    --color-text-secondary: #b2b6bb;
+    --color-text-primary: #cbd9e2;
+
+    /* Signature Cyan Accents */
+    --color-cyan-dim: #3f778c;
+    --color-cyan-signal: #488097;
+    --color-cyan-glow: #38bdf8;
+
+    /* Semantic Orbit Regimes & Alert Severities */
+    --color-orbit-leo: #38bdf8;
+    --color-orbit-meo: #818cf8;
+    --color-orbit-geo: #34d399;
+    --color-orbit-heo: #f472b6;
+    --color-alert-warn: #f59e0b;
+    --color-alert-crit: #ef4444;
+
+    /* Typography */
+    --font-sans: 'Inter', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html,
+body,
+#app {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #030304;
+    color: #cbd9e2;
+    overflow: hidden;
 }
