@@ -22,6 +22,45 @@ function scheduleTick(): void {
     setTimeout(runStep, 16);
 }
 
+function postSelectedSnapshot(): void {
+    if (!engine) return;
+    if (selectedIndex === null) {
+        self.postMessage({
+            type: 'selectResult',
+            telemetry: null,
+            pastPath: new Float32Array(0),
+            futurePath: new Float32Array(0),
+            groundTrack: new Float32Array(0),
+        });
+        return;
+    }
+
+    try {
+        const telemetry = engine.satellite_telemetry(selectedIndex, simTimeMs) as SatelliteTelemetry;
+        const pastPath = engine.predict_orbit_arc(selectedIndex, simTimeMs, -0.25, 0.0, 48);
+        const futurePath = engine.predict_orbit_arc(selectedIndex, simTimeMs, 0.0, 1.0, 144);
+        const groundTrack = engine.predict_ground_track(selectedIndex, simTimeMs, 144);
+        self.postMessage(
+            {
+                type: 'selectResult',
+                telemetry,
+                pastPath,
+                futurePath,
+                groundTrack,
+            },
+            { transfer: [pastPath.buffer, futurePath.buffer, groundTrack.buffer] },
+        );
+    } catch {
+        self.postMessage({
+            type: 'selectResult',
+            telemetry: null,
+            pastPath: new Float32Array(0),
+            futurePath: new Float32Array(0),
+            groundTrack: new Float32Array(0),
+        });
+    }
+}
+
 function runStep(): void {
     tickScheduled = false;
     if (!engine) {
@@ -45,6 +84,7 @@ function runStep(): void {
         const t0 = performance.now();
         const validCount = engine.propagate_into(simTimeMs, positions, flags);
         const sunVec = engine.subsolar_scene_dir(simTimeMs);
+        const subsolar = engine.subsolar_geodetic(simTimeMs);
         const propMs = performance.now() - t0;
 
         self.postMessage(
@@ -56,6 +96,7 @@ function runStep(): void {
                 totalCount: engine.count(),
                 simTimeMs,
                 sunDir: [sunVec[0] ?? 1, sunVec[1] ?? 0, sunVec[2] ?? 0],
+                subsolarLatLon: [subsolar[0] ?? 0, subsolar[1] ?? 0],
                 propMs,
             },
             { transfer: [positions.buffer, flags.buffer] },
@@ -64,20 +105,7 @@ function runStep(): void {
 
     if (selectedIndex !== null && nowReal - lastTelemetryUpdateMs >= 200) {
         lastTelemetryUpdateMs = nowReal;
-        try {
-            const telemetry = engine.satellite_telemetry(selectedIndex, simTimeMs) as SatelliteTelemetry;
-            const orbitPath = engine.predict_orbit_path(selectedIndex, simTimeMs, 128);
-            self.postMessage(
-                {
-                    type: 'selectResult',
-                    telemetry,
-                    orbitPath,
-                },
-                { transfer: [orbitPath.buffer] },
-            );
-        } catch {
-            self.postMessage({ type: 'selectResult', telemetry: null, orbitPath: new Float32Array(0) });
-        }
+        postSelectedSnapshot();
     }
 
     scheduleTick();
@@ -93,6 +121,7 @@ async function bootstrap(snapshotUrl: string, wasmUrl: string): Promise<void> {
         const bytes = new Uint8Array(await response.arrayBuffer());
         engine = new OrbitalEngine(bytes);
         const count = engine.count();
+        const featured = engine.featured_targets() as SearchHit[];
 
         freePositions = new Float32Array(count * 3);
         freeFlags = new Uint8Array(count);
@@ -103,6 +132,7 @@ async function bootstrap(snapshotUrl: string, wasmUrl: string): Promise<void> {
             type: 'ready',
             count,
             generatedUnixMs: engine.generated_unix_ms(),
+            featured,
         });
 
         scheduleTick();
@@ -119,7 +149,15 @@ self.onmessage = (event: MessageEvent) => {
         | { type: 'init'; snapshotUrl: string; wasmUrl: string }
         | { type: 'returnBuffers'; positions: Float32Array; flags: Uint8Array }
         | { type: 'setClock'; timeWarp?: number; paused?: boolean; simTimeMs?: number }
-        | { type: 'search'; query: string; regimeMask: number; limit?: number }
+        | {
+              type: 'searchWindow';
+              query: string;
+              regimeMask: number;
+              constellation: string;
+              offset: number;
+              limit: number;
+          }
+        | { type: 'paletteSearch'; query: string; limit?: number }
         | { type: 'select'; index: number | null }
         | {
               type: 'pick';
@@ -155,6 +193,9 @@ self.onmessage = (event: MessageEvent) => {
         }
         if (typeof msg.simTimeMs === 'number') {
             simTimeMs = msg.simTimeMs;
+            if (selectedIndex !== null) {
+                postSelectedSnapshot();
+            }
         }
         return;
     }
@@ -163,33 +204,33 @@ self.onmessage = (event: MessageEvent) => {
         return;
     }
 
-    if (msg.type === 'search') {
-        const hits = engine.search_catalog(msg.query, msg.regimeMask, msg.limit ?? 40) as SearchHit[];
-        self.postMessage({ type: 'searchResult', hits });
+    if (msg.type === 'searchWindow') {
+        const res = engine.search_catalog_window(
+            msg.query,
+            msg.regimeMask,
+            msg.constellation,
+            msg.offset,
+            msg.limit,
+        ) as { total: number; hits: SearchHit[] };
+        self.postMessage({
+            type: 'searchWindowResult',
+            total: res.total,
+            offset: msg.offset,
+            hits: res.hits,
+        });
+        return;
+    }
+
+    if (msg.type === 'paletteSearch') {
+        const hits = engine.search_catalog(msg.query, 0b1111, msg.limit ?? 12) as SearchHit[];
+        self.postMessage({ type: 'paletteSearchResult', hits });
         return;
     }
 
     if (msg.type === 'select') {
         selectedIndex = msg.index;
         lastTelemetryUpdateMs = 0;
-        if (selectedIndex === null) {
-            self.postMessage({ type: 'selectResult', telemetry: null, orbitPath: new Float32Array(0) });
-        } else {
-            try {
-                const telemetry = engine.satellite_telemetry(selectedIndex, simTimeMs) as SatelliteTelemetry;
-                const orbitPath = engine.predict_orbit_path(selectedIndex, simTimeMs, 128);
-                self.postMessage(
-                    {
-                        type: 'selectResult',
-                        telemetry,
-                        orbitPath,
-                    },
-                    { transfer: [orbitPath.buffer] },
-                );
-            } catch {
-                self.postMessage({ type: 'selectResult', telemetry: null, orbitPath: new Float32Array(0) });
-            }
-        }
+        postSelectedSnapshot();
         return;
     }
 

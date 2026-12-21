@@ -1,4 +1,6 @@
 export type OrbitRegime = 'LEO' | 'MEO' | 'GEO' | 'HEO';
+export type ConstellationFilter = 'ALL' | 'STATIONS' | 'STARLINK' | 'GNSS' | 'WEATHER' | 'DEBRIS';
+export type CameraPreset = 'GLOBAL' | 'POLAR' | 'GEO' | 'FOCUS';
 
 export interface CatalogMeta {
     object_count: number;
@@ -27,6 +29,14 @@ export interface SatelliteTelemetry {
     inclinationDeg: number;
     periodMin: number;
     eccentricity: number;
+    raanDeg: number;
+    argPericenterDeg: number;
+    meanAnomalyDeg: number;
+    meanMotion: number;
+    bstar: number;
+    epochUnixMs: number;
+    isEclipsed: boolean;
+    scenePos: [number, number, number];
     regime: OrbitRegime;
 }
 
@@ -38,17 +48,6 @@ export interface SearchHit {
     regime: OrbitRegime;
 }
 
-export interface WorkerFrameMessage {
-    type: 'frame';
-    positions: Float32Array;
-    flags: Uint8Array;
-    validCount: number;
-    totalCount: number;
-    simTimeMs: number;
-    sunDir: [number, number, number];
-    propMs: number;
-}
-
 export interface WorkerLoadedMessage {
     type: 'loaded';
 }
@@ -57,17 +56,39 @@ export interface WorkerReadyMessage {
     type: 'ready';
     count: number;
     generatedUnixMs: number;
+    featured: SearchHit[];
 }
 
-export interface WorkerSearchResultMessage {
-    type: 'searchResult';
+export interface WorkerFrameMessage {
+    type: 'frame';
+    positions: Float32Array;
+    flags: Uint8Array;
+    validCount: number;
+    totalCount: number;
+    simTimeMs: number;
+    sunDir: [number, number, number];
+    subsolarLatLon: [number, number];
+    propMs: number;
+}
+
+export interface WorkerSearchWindowResultMessage {
+    type: 'searchWindowResult';
+    total: number;
+    offset: number;
+    hits: SearchHit[];
+}
+
+export interface WorkerPaletteSearchResultMessage {
+    type: 'paletteSearchResult';
     hits: SearchHit[];
 }
 
 export interface WorkerSelectResultMessage {
     type: 'selectResult';
     telemetry: SatelliteTelemetry | null;
-    orbitPath: Float32Array;
+    pastPath: Float32Array;
+    futurePath: Float32Array;
+    groundTrack: Float32Array;
 }
 
 export interface WorkerPickResultMessage {
@@ -84,7 +105,8 @@ export type WorkerOutgoingMessage =
     | WorkerLoadedMessage
     | WorkerReadyMessage
     | WorkerFrameMessage
-    | WorkerSearchResultMessage
+    | WorkerSearchWindowResultMessage
+    | WorkerPaletteSearchResultMessage
     | WorkerSelectResultMessage
     | WorkerPickResultMessage
     | WorkerErrorMessage;

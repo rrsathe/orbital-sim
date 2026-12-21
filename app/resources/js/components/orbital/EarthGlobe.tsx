@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
@@ -6,8 +6,10 @@ const EARTH_VERTEX = `
 varying vec3 vNormalWorld;
 varying vec3 vLocalPos;
 varying vec3 vViewDir;
+varying vec2 vUv;
 
 void main() {
+    vUv = uv;
     vLocalPos = normalize(position);
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vNormalWorld = normalize(mat3(modelMatrix) * normal);
@@ -18,11 +20,18 @@ void main() {
 
 const EARTH_FRAGMENT = `
 uniform vec3 uSunDir;
+uniform float uShowTerminator;
+uniform float uHasTextures;
+uniform sampler2D uDayTex;
+uniform sampler2D uNightTex;
+uniform sampler2D uSpecTex;
+
 varying vec3 vNormalWorld;
 varying vec3 vLocalPos;
 varying vec3 vViewDir;
+varying vec2 vUv;
 
-// Lightweight procedural continent mask in ECEF Y-up sphere space
+// Procedural fallback noise if textures are still loading
 float hash3(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
     p *= 17.0;
@@ -54,109 +63,130 @@ float fbm(vec3 p) {
 }
 
 void main() {
-    vec3 n = normalize(vLocalPos);
-    float lat = asin(clamp(n.y, -1.0, 1.0));
-    float lon = atan(-n.z, n.x);
+    vec3 n = normalize(vNormalWorld);
+    vec3 v = normalize(vViewDir);
+    vec3 l = normalize(uSunDir);
 
-    // Subtle procedural continents + lat/lon graticule
-    float continent = smoothstep(0.49, 0.56, fbm(n * 3.1 + vec3(1.4, 0.2, 2.7)));
-    float latLine = smoothstep(0.985, 0.998, cos(lat * 12.0));
-    float lonLine = smoothstep(0.985, 0.998, cos(lon * 12.0));
-    float grid = max(latLine, lonLine) * 0.22;
+    float ndotl = dot(n, l);
+    float dayMix = uShowTerminator > 0.5 ? smoothstep(-0.14, 0.18, ndotl) : 0.85;
 
-    float sunDot = dot(normalize(vNormalWorld), normalize(uSunDir));
-    float dayMix = smoothstep(-0.12, 0.16, sunDot);
+    vec3 dayColor;
+    vec3 nightColor;
+    float oceanMask;
 
-    vec3 oceanDay = vec3(0.035, 0.095, 0.155);
-    vec3 landDay = vec3(0.075, 0.175, 0.235);
-    vec3 dayColor = mix(oceanDay, landDay, continent) * (0.35 + 0.65 * max(sunDot, 0.0));
+    if (uHasTextures > 0.5) {
+        vec3 texDay = texture2D(uDayTex, vUv).rgb;
+        vec3 texNight = texture2D(uNightTex, vUv).rgb;
+        oceanMask = texture2D(uSpecTex, vUv).r;
 
-    vec3 oceanNight = vec3(0.012, 0.018, 0.028);
-    vec3 landNight = vec3(0.022, 0.032, 0.045);
-    float cityGlow = continent * smoothstep(0.58, 0.72, fbm(n * 18.0)) * (1.0 - dayMix);
-    vec3 nightColor = mix(oceanNight, landNight, continent) + vec3(0.38, 0.65, 0.80) * cityGlow * 0.45;
+        // Aerospace desaturated dark grading for NASA Blue Marble
+        float luma = dot(texDay, vec3(0.299, 0.587, 0.114));
+        vec3 graded = mix(vec3(luma), texDay, 0.65);
+        dayColor = graded * (0.28 + 0.85 * max(ndotl, 0.05));
+        dayColor = mix(dayColor, vec3(0.03, 0.075, 0.13), oceanMask * 0.35);
 
-    vec3 baseColor = mix(nightColor, dayColor, dayMix);
-    baseColor += vec3(0.18, 0.42, 0.55) * grid;
+        // Warm-gold Black Marble city lights on night hemisphere
+        vec3 darkBase = graded * 0.07 + vec3(0.012, 0.020, 0.034);
+        vec3 cityTint = texNight * vec3(1.15, 0.92, 0.58);
+        nightColor = darkBase + cityTint * 1.15;
+    } else {
+        float cont = smoothstep(0.49, 0.56, fbm(normalize(vLocalPos) * 3.1 + vec3(1.4, 0.2, 2.7)));
+        oceanMask = 1.0 - cont;
+        dayColor = mix(vec3(0.028, 0.068, 0.122), vec3(0.068, 0.135, 0.200), cont) * (0.35 + 0.75 * max(ndotl, 0.0));
+        float city = cont * smoothstep(0.58, 0.72, fbm(normalize(vLocalPos) * 18.0));
+        nightColor = mix(vec3(0.010, 0.016, 0.028), vec3(0.018, 0.028, 0.042), cont) + vec3(0.98, 0.78, 0.38) * city * 0.45;
+    }
 
-    // Terminator cyan twilight band
-    float twilight = exp(-pow(sunDot * 9.0, 2.0));
-    baseColor += vec3(0.16, 0.45, 0.60) * twilight * 0.28;
+    vec3 color = mix(nightColor, dayColor, dayMix);
 
-    // Fresnel limb glow
-    float fresnel = pow(1.0 - max(dot(normalize(vNormalWorld), normalize(vViewDir)), 0.0), 3.4);
-    baseColor += vec3(0.22, 0.62, 0.82) * fresnel * 0.45;
+    // Subtle ocean solar specular glint
+    if (uShowTerminator > 0.5 && ndotl > 0.0) {
+        vec3 rDir = reflect(-l, n);
+        float spec = pow(max(dot(rDir, v), 0.0), 32.0) * oceanMask * smoothstep(0.0, 0.2, ndotl);
+        color += vec3(0.45, 0.75, 0.95) * spec * 0.28;
+    }
 
-    gl_FragColor = vec4(baseColor, 1.0);
-}
-`;
+    // Warm amber-coral atmospheric scatter along the twilight terminator
+    if (uShowTerminator > 0.5) {
+        float twilight = exp(-pow(ndotl * 10.0, 2.0));
+        color += vec3(0.95, 0.48, 0.24) * twilight * 0.14;
+    }
 
-const ATMO_VERTEX = `
-varying vec3 vNormalWorld;
-varying vec3 vViewDir;
+    // Subtle cyan limb fresnel
+    float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.6);
+    color += vec3(0.22, 0.74, 0.97) * fresnel * 0.26;
 
-void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vNormalWorld = normalize(mat3(modelMatrix) * normal);
-    vViewDir = normalize(cameraPosition - worldPos.xyz);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-}
-`;
-
-const ATMO_FRAGMENT = `
-varying vec3 vNormalWorld;
-varying vec3 vViewDir;
-
-void main() {
-    float rim = pow(1.0 - max(dot(normalize(vNormalWorld), normalize(vViewDir)), 0.0), 4.0);
-    gl_FragColor = vec4(0.22, 0.74, 0.97, rim * 0.38);
+    gl_FragColor = vec4(color, 1.0);
 }
 `;
 
 interface EarthGlobeProps {
     sunDirRef: React.MutableRefObject<[number, number, number]>;
+    showTerminator: boolean;
 }
 
-export function EarthGlobe({ sunDirRef }: EarthGlobeProps) {
+export function EarthGlobe({ sunDirRef, showTerminator }: EarthGlobeProps) {
     const earthMatRef = useRef<THREE.ShaderMaterial>(null);
 
-    const earthUniforms = useMemo(
+    const uniforms = useMemo(
         () => ({
             uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+            uShowTerminator: { value: showTerminator ? 1.0 : 0.0 },
+            uHasTextures: { value: 0.0 },
+            uDayTex: { value: null as THREE.Texture | null },
+            uNightTex: { value: null as THREE.Texture | null },
+            uSpecTex: { value: null as THREE.Texture | null },
         }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
         [],
     );
 
+    useEffect(() => {
+        const loader = new THREE.TextureLoader();
+        let disposed = false;
+
+        Promise.all([
+            loader.loadAsync('/textures/earth_day.jpg'),
+            loader.loadAsync('/textures/earth_night.jpg'),
+            loader.loadAsync('/textures/earth_specular.png'),
+        ])
+            .then(([dayTex, nightTex, specTex]) => {
+                if (disposed || !earthMatRef.current) return;
+                dayTex.colorSpace = THREE.SRGBColorSpace;
+                nightTex.colorSpace = THREE.SRGBColorSpace;
+                dayTex.anisotropy = 8;
+                nightTex.anisotropy = 8;
+                earthMatRef.current.uniforms.uDayTex.value = dayTex;
+                earthMatRef.current.uniforms.uNightTex.value = nightTex;
+                earthMatRef.current.uniforms.uSpecTex.value = specTex;
+                earthMatRef.current.uniforms.uHasTextures.value = 1.0;
+            })
+            .catch(() => {
+                // Keep procedural FBM fallback active if textures fail to load
+            });
+
+        return () => {
+            disposed = true;
+        };
+    }, []);
+
     useFrame(() => {
-        if (earthMatRef.current) {
-            const [sx, sy, sz] = sunDirRef.current;
-            earthMatRef.current.uniforms.uSunDir.value.set(sx, sy, sz);
-        }
+        if (!earthMatRef.current) return;
+        const [sx, sy, sz] = sunDirRef.current;
+        earthMatRef.current.uniforms.uSunDir.value.set(sx, sy, sz);
+        earthMatRef.current.uniforms.uShowTerminator.value = showTerminator ? 1.0 : 0.0;
     });
 
     return (
-        <group>
-            {/* WGS84 oblate spheroid: b/a = 1 - 1/298.257223563 = 0.996647189 */}
-            <mesh scale={[1, 0.996647189, 1]}>
-                <sphereGeometry args={[1, 72, 72]} />
-                <shaderMaterial
-                    ref={earthMatRef}
-                    vertexShader={EARTH_VERTEX}
-                    fragmentShader={EARTH_FRAGMENT}
-                    uniforms={earthUniforms}
-                />
-            </mesh>
-            <mesh scale={[1.028, 1.0245, 1.028]}>
-                <sphereGeometry args={[1, 48, 48]} />
-                <shaderMaterial
-                    vertexShader={ATMO_VERTEX}
-                    fragmentShader={ATMO_FRAGMENT}
-                    transparent
-                    blending={THREE.AdditiveBlending}
-                    depthWrite={false}
-                    side={THREE.BackSide}
-                />
-            </mesh>
-        </group>
+        /* WGS84 oblate spheroid: b/a = 1 - 1/298.257223563 = 0.996647189 */
+        <mesh scale={[1, 0.996647189, 1]}>
+            <sphereGeometry args={[1, 96, 96]} />
+            <shaderMaterial
+                ref={earthMatRef}
+                vertexShader={EARTH_VERTEX}
+                fragmentShader={EARTH_FRAGMENT}
+                uniforms={uniforms}
+            />
+        </mesh>
     );
 }
