@@ -1,0 +1,11 @@
+/target/
+/Cargo.lock
+**/node_modules/
+app/storage/app/orbital/*.zst
+app/storage/app/orbital/*.gz
+app/storage/app/orbital/*.json
+app/storage/app/*.sqlite*
+app/resources/js/wasm/orbital-wasm/
+app/.env
+app/public/build/
+app/bootstrap/ssr/

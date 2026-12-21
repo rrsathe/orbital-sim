@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "app",
+    "crates/orbital-core",
+    "crates/orbital-wasm",
+    "crates/orbital-ingest",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+opt-level = 3

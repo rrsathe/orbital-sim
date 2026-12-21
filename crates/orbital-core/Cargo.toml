@@ -1,0 +1,17 @@
+[package]
+name = "orbital-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = ["sgp4/std", "serde/std", "postcard/use-std"]
+
+[dependencies]
+hifitime = { version = "4.3", default-features = false }
+libm = "0.2"
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+sgp4 = { version = "2.4.0", default-features = false, features = ["serde"] }
