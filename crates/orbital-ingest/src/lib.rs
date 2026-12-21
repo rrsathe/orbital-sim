@@ -276,9 +276,10 @@ pub async fn sync_catalog(
 
     let url = build_celestrak_url(group)?;
     let client = reqwest::Client::builder()
+        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("OrbitalSim/0.1 (local-dev; +https://celestrak.org)")
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(60))
         .build()?;
 
     let resp = client.get(&url).send().await?;
