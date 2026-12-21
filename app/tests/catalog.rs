@@ -37,9 +37,12 @@ async fn catalog_endpoints_and_dashboard_smoke(app: Application) {
     };
 
     let store = CatalogStore::new("storage/app/orbital");
-    let _meta = store
-        .write_snapshot_and_meta(&snapshot, "active", 200)
-        .expect("write snapshot");
+    let existing = store.read_meta().ok().flatten();
+    if existing.as_ref().map(|m| m.object_count).unwrap_or(0) <= 1 || !store.gzip_path().exists() {
+        let _meta = store
+            .write_snapshot_and_meta(&snapshot, "active", 200)
+            .expect("write snapshot");
+    }
 
     app.get("/").await.assert_ok();
 

@@ -4,8 +4,10 @@ import * as THREE from 'three';
 
 const SAT_VERTEX = `
 attribute float aFlag;
+attribute float aIndex;
 uniform float uRegimeMask;
 uniform float uSelectedIndex;
+uniform float uPixelRatio;
 varying float vVisible;
 varying float vRegime;
 varying float vSelected;
@@ -19,13 +21,14 @@ void main() {
 
     vVisible = valid * maskMatch;
     vRegime = regime;
-    vSelected = abs(float(gl_VertexID) - uSelectedIndex) < 0.25 ? 1.0 : 0.0;
+    vSelected = abs(aIndex - uSelectedIndex) < 0.25 ? 1.0 : 0.0;
 
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
 
-    float baseSize = vSelected > 0.5 ? 14.0 : (regime > 1.5 ? 4.2 : 3.0);
-    gl_PointSize = vVisible > 0.5 ? clamp(baseSize * (3.2 / max(-mvPos.z, 0.5)), 2.0, 16.0) : 0.0;
+    float baseSize = vSelected > 0.5 ? 16.0 : (regime > 1.5 ? 5.5 : 4.2);
+    float scaled = clamp(baseSize * (3.2 / max(-mvPos.z, 0.5)), 2.5, 22.0) * uPixelRatio;
+    gl_PointSize = vVisible > 0.5 ? scaled : 0.0;
 }
 `;
 
@@ -55,7 +58,7 @@ void main() {
     }
 
     float alpha = smoothstep(0.5, 0.1, r);
-    gl_FragColor = vec4(color, alpha * (vSelected > 0.5 ? 1.0 : 0.88));
+    gl_FragColor = vec4(color, alpha * (vSelected > 0.5 ? 1.0 : 0.92));
 }
 `;
 
@@ -82,13 +85,21 @@ export function SatelliteCloud({
     const geomRef = useRef<THREE.BufferGeometry>(null);
     const matRef = useRef<THREE.ShaderMaterial>(null);
 
-    const { positionsArray, flagsFloatArray, uniforms } = useMemo(() => {
+    const { positionsArray, flagsFloatArray, indexArray, uniforms } = useMemo(() => {
+        const len = Math.max(count, 1);
+        const indices = new Float32Array(len);
+        for (let i = 0; i < len; i++) {
+            indices[i] = i;
+        }
+        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
         return {
-            positionsArray: new Float32Array(Math.max(count, 1) * 3),
-            flagsFloatArray: new Float32Array(Math.max(count, 1)),
+            positionsArray: new Float32Array(len * 3),
+            flagsFloatArray: new Float32Array(len),
+            indexArray: indices,
             uniforms: {
                 uRegimeMask: { value: regimeMask },
                 uSelectedIndex: { value: -1 },
+                uPixelRatio: { value: dpr },
             },
         };
     }, [count]);
@@ -115,15 +126,17 @@ export function SatelliteCloud({
         pendingFrameRef.current = null;
         const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
         const flagAttr = geom.getAttribute('aFlag') as THREE.BufferAttribute;
+        const posDest = posAttr.array as Float32Array;
+        const flagDest = flagAttr.array as Float32Array;
 
-        (posAttr.array as Float32Array).set(frame.positions);
-        const fDest = flagAttr.array as Float32Array;
-        for (let i = 0; i < frame.flags.length; i++) {
-            fDest[i] = frame.flags[i];
+        if (frame.positions.length === posDest.length && frame.flags.length === flagDest.length) {
+            posDest.set(frame.positions);
+            for (let i = 0; i < frame.flags.length; i++) {
+                flagDest[i] = frame.flags[i];
+            }
+            posAttr.needsUpdate = true;
+            flagAttr.needsUpdate = true;
         }
-
-        posAttr.needsUpdate = true;
-        flagAttr.needsUpdate = true;
 
         onConsumedFrame(frame.positions, frame.flags);
     });
@@ -134,9 +147,10 @@ export function SatelliteCloud({
 
     return (
         <points frustumCulled={false}>
-            <bufferGeometry ref={geomRef}>
+            <bufferGeometry key={count} ref={geomRef}>
                 <bufferAttribute attach="attributes-position" args={[positionsArray, 3]} />
                 <bufferAttribute attach="attributes-aFlag" args={[flagsFloatArray, 1]} />
+                <bufferAttribute attach="attributes-aIndex" args={[indexArray, 1]} />
             </bufferGeometry>
             <shaderMaterial
                 ref={matRef}

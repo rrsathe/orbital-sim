@@ -278,11 +278,15 @@ pub async fn sync_catalog(
     let client = reqwest::Client::builder()
         .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("OrbitalSim/0.1 (local-dev; +https://celestrak.org)")
+        .user_agent("OrbitalSim/0.1")
         .timeout(std::time::Duration::from_secs(60))
         .build()?;
 
-    let resp = client.get(&url).send().await?;
+    let resp = client
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await?;
     let status = resp.status().as_u16();
 
     // Zero-retry circuit breaker on 403, 429, 301, or any non-200 response
@@ -326,6 +330,144 @@ pub async fn sync_catalog(
         meta,
         fetched_upstream: true,
     })
+}
+
+/// Generates a physically valid ~2,500-object multi-regime catalog (LEO, MEO, GEO, HEO)
+/// for local visualization and 60 FPS testing when upstream CelesTrak is unreachable or in cooldown.
+pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestError> {
+    use orbital_core::unix_ms_to_jd;
+
+    let now_ms = now_unix_ms();
+    let epoch_jd = unix_ms_to_jd(now_ms as f64);
+    let mut records = Vec::with_capacity(2_520);
+    let mut next_id = 90_001_u32;
+
+    let mut push_sat = |norad_id: u32,
+                        name: String,
+                        object_id: String,
+                        mean_motion: f64,
+                        eccentricity: f64,
+                        inclination_deg: f64,
+                        raan_deg: f64,
+                        arg_pericenter_deg: f64,
+                        mean_anomaly_deg: f64,
+                        bstar: f64| {
+        let regime = OrbitRegime::classify(mean_motion, eccentricity, inclination_deg);
+        records.push(OmmRecord {
+            norad_id,
+            name,
+            object_id,
+            epoch_jd,
+            epoch_unix_ms: now_ms as f64,
+            mean_motion,
+            eccentricity,
+            inclination_deg,
+            raan_deg,
+            arg_pericenter_deg,
+            mean_anomaly_deg,
+            bstar,
+            mean_motion_dot: 1.0e-5,
+            mean_motion_ddot: 0.0,
+            rev_at_epoch: 1000,
+            element_set_no: 1,
+            regime,
+        });
+    };
+
+    // Flagship LEO Stations
+    push_sat(25544, "ISS (ZARYA)".into(), "1998-067A".into(), 15.495, 0.0005, 51.64, 42.0, 88.0, 12.0, 0.00012);
+    push_sat(48274, "CSS (TIANHE)".into(), "2021-035A".into(), 15.612, 0.0004, 41.47, 130.0, 210.0, 45.0, 0.00014);
+    push_sat(20580, "HST (HUBBLE)".into(), "1990-037B".into(), 15.145, 0.0003, 28.47, 215.0, 15.0, 90.0, 0.00008);
+
+    // 1,800 Walker LEO Constellation Shells (72 planes x 25 sats)
+    for plane in 0..72 {
+        let raan = (plane as f64) * 5.0;
+        let inc = if plane % 3 == 0 { 97.6 } else { 53.0 };
+        let mm = if plane % 3 == 0 { 14.85 } else { 15.12 };
+        for slot in 0..25 {
+            let ma = ((slot as f64) * 14.4 + (plane as f64) * 2.5).rem_euclid(360.0);
+            push_sat(
+                next_id,
+                format!("LEO-WALKER-{plane:02}-{slot:02}"),
+                format!("2026-{:03}A", (plane % 99) + 1),
+                mm,
+                0.0008,
+                inc,
+                raan,
+                (slot as f64) * 7.0,
+                ma,
+                0.0001,
+            );
+            next_id += 1;
+        }
+    }
+
+    // 300 MEO GNSS / Navigation Shells (6 planes x 50 sats)
+    for plane in 0..6 {
+        let raan = (plane as f64) * 60.0;
+        for slot in 0..50 {
+            let ma = ((slot as f64) * 7.2 + (plane as f64) * 15.0).rem_euclid(360.0);
+            push_sat(
+                next_id,
+                format!("MEO-NAV-{plane:02}-{slot:02}"),
+                format!("2025-{:03}B", plane + 10),
+                2.0056,
+                0.004,
+                55.0,
+                raan,
+                30.0,
+                ma,
+                0.0,
+            );
+            next_id += 1;
+        }
+    }
+
+    // 300 GEO Belt Satellites (360 deg equatorial ring)
+    for slot in 0..300 {
+        let raan = (slot as f64) * 1.2;
+        push_sat(
+            next_id,
+            format!("GEO-COM-{slot:03}"),
+            format!("2024-{:03}C", (slot % 50) + 1),
+            1.0027,
+            0.0003,
+            0.08 + ((slot % 5) as f64) * 0.4,
+            raan,
+            0.0,
+            (slot as f64 * 3.7).rem_euclid(360.0),
+            0.0,
+        );
+        next_id += 1;
+    }
+
+    // 117 HEO / Molniya & GTO Orbits
+    for slot in 0..117 {
+        let raan = (slot as f64 * 3.07).rem_euclid(360.0);
+        let inc = if slot % 2 == 0 { 63.4 } else { 26.5 };
+        push_sat(
+            next_id,
+            format!("HEO-MOLNIYA-{slot:03}"),
+            format!("2023-{:03}D", (slot % 40) + 1),
+            2.006,
+            0.68,
+            inc,
+            raan,
+            270.0,
+            (slot as f64 * 11.3).rem_euclid(360.0),
+            0.00005,
+        );
+        next_id += 1;
+    }
+
+    let snapshot = CatalogSnapshot {
+        schema_version: 1,
+        generated_unix_ms: now_ms,
+        source: "demo:synthetic".to_string(),
+        records,
+    };
+
+    store.write_snapshot_and_meta(&snapshot, "demo", 200)
 }
 
 #[cfg(test)]
