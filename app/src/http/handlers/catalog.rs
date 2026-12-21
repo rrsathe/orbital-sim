@@ -1,6 +1,6 @@
 use laravel::http::StatusCode;
 use laravel::prelude::*;
-use orbital_ingest::{CatalogMeta, CatalogStore, now_unix_ms, sync_catalog};
+use orbital_ingest::{CatalogMeta, CatalogStore, now_unix_ms, seed_demo_catalog, sync_catalog};
 use serde::Serialize;
 
 const STORE_DIR: &str = "storage/app/orbital";
@@ -21,10 +21,15 @@ async fn ensure_catalog(store: &CatalogStore) -> Result<CatalogMeta, (StatusCode
 
     match sync_catalog(store, "active", false).await {
         Ok(outcome) => Ok(outcome.meta),
-        Err(err) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("Orbital catalog unavailable: {err}"),
-        )),
+        Err(err) => {
+            tracing::warn!(error = %err, "Live CelesTrak sync unavailable; falling back to demo catalog");
+            seed_demo_catalog(store).map_err(|seed_err| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("Orbital catalog unavailable: {seed_err}"),
+                )
+            })
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 use orbital_core::{
     GeodeticCoords, WGS84_A_KM, ecef_km_to_scene_f32, ecef_to_geodetic_wgs84,
-    geodetic_wgs84_to_ecef, propagate_tle_afspc,
+    geodetic_wgs84_to_ecef, is_in_earth_shadow, propagate_tle_afspc,
 };
 
 struct TestCase {
@@ -132,4 +132,12 @@ fn scene_axis_mapping_sanity() {
     assert!(east_90[0].abs() < 1e-6);
     assert!(east_90[1].abs() < 1e-6);
     assert!((east_90[2] + 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn earth_shadow_umbra_check() {
+    let sun = [1.0, 0.0, 0.0];
+    assert!(!is_in_earth_shadow([6800.0, 0.0, 0.0], sun));
+    assert!(is_in_earth_shadow([-6800.0, 100.0, 0.0], sun));
+    assert!(!is_in_earth_shadow([-6800.0, 7000.0, 0.0], sun));
 }

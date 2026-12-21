@@ -126,9 +126,8 @@ pub fn ecef_km_to_scene_f32(ecef_km: [f64; 3]) -> [f32; 3] {
     ]
 }
 
-/// Low-precision (~0.01 deg) Sun unit direction in Three.js Y-up ECEF scene coordinates
-/// for driving the day/night terminator shader.
-pub fn subsolar_scene_dir(jd: f64) -> [f32; 3] {
+/// Low-precision (~0.01 deg) Sun unit direction in ECEF.
+pub fn subsolar_unit_ecef(jd: f64) -> [f64; 3] {
     let n = jd - 2_451_545.0;
     let l_deg = (280.460 + 0.985_647_4 * n).rem_euclid(360.0);
     let g_rad = (357.528 + 0.985_600_3 * n).rem_euclid(360.0) * (PI / 180.0);
@@ -141,6 +140,35 @@ pub fn subsolar_scene_dir(jd: f64) -> [f32; 3] {
 
     let sun_eci = [cos_l, cos_e * sin_l, sin_e * sin_l];
     let gmst = gmst_rad_from_jd(jd);
-    let sun_ecef = teme_to_ecef(sun_eci, gmst);
+    teme_to_ecef(sun_eci, gmst)
+}
+
+/// Low-precision (~0.01 deg) Sun unit direction in Three.js Y-up ECEF scene coordinates
+/// for driving the day/night terminator shader.
+pub fn subsolar_scene_dir(jd: f64) -> [f32; 3] {
+    let sun_ecef = subsolar_unit_ecef(jd);
     [sun_ecef[0] as f32, sun_ecef[2] as f32, (-sun_ecef[1]) as f32]
+}
+
+/// Subsolar geodetic `(lat_deg, lon_deg)` on Earth.
+pub fn subsolar_geodetic(jd: f64) -> (f64, f64) {
+    let s = subsolar_unit_ecef(jd);
+    let lat_deg = libm::asin(s[2].clamp(-1.0, 1.0)) * (180.0 / PI);
+    let lon_deg = libm::atan2(s[1], s[0]) * (180.0 / PI);
+    (lat_deg, lon_deg)
+}
+
+/// Cylindrical Earth umbra eclipse check in ECEF (km) given a unit Sun vector `sun_dir_ecef`.
+#[inline]
+pub fn is_in_earth_shadow(pos_ecef_km: [f64; 3], sun_dir_ecef: [f64; 3]) -> bool {
+    let s_par = pos_ecef_km[0] * sun_dir_ecef[0]
+        + pos_ecef_km[1] * sun_dir_ecef[1]
+        + pos_ecef_km[2] * sun_dir_ecef[2];
+    if s_par >= 0.0 {
+        return false;
+    }
+    let dx = pos_ecef_km[0] - s_par * sun_dir_ecef[0];
+    let dy = pos_ecef_km[1] - s_par * sun_dir_ecef[1];
+    let dz = pos_ecef_km[2] - s_par * sun_dir_ecef[2];
+    (dx * dx + dy * dy + dz * dz) < (WGS84_A_KM * WGS84_A_KM)
 }

@@ -1,7 +1,7 @@
 use orbital_core::{
     CatalogSnapshot, OmmRecord, PreparedSatellite, ecef_km_to_scene_f32, ecef_to_geodetic_wgs84,
-    gmst_rad_from_jd, propagate_batch, subsolar_scene_dir, teme_to_ecef, teme_vel_to_ecef,
-    unix_ms_to_jd,
+    gmst_rad_from_jd, is_in_earth_shadow, propagate_batch, subsolar_geodetic, subsolar_scene_dir,
+    subsolar_unit_ecef, teme_to_ecef, teme_vel_to_ecef, unix_ms_to_jd,
 };
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -20,6 +20,14 @@ pub struct SatelliteTelemetry {
     pub inclination_deg: f64,
     pub period_min: f64,
     pub eccentricity: f64,
+    pub raan_deg: f64,
+    pub arg_pericenter_deg: f64,
+    pub mean_anomaly_deg: f64,
+    pub mean_motion: f64,
+    pub bstar: f64,
+    pub epoch_unix_ms: f64,
+    pub is_eclipsed: bool,
+    pub scene_pos: [f32; 3],
     pub regime: String,
 }
 
@@ -31,6 +39,48 @@ pub struct SearchHit {
     pub name: String,
     pub object_id: String,
     pub regime: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchWindowResponse {
+    pub total: u32,
+    pub hits: Vec<SearchHit>,
+}
+
+fn matches_constellation(rec: &OmmRecord, constellation: &str) -> bool {
+    let c = constellation.trim().to_ascii_uppercase();
+    if c.is_empty() || c == "ALL" {
+        return true;
+    }
+    let name = rec.name.to_ascii_uppercase();
+    match c.as_str() {
+        "STATIONS" => {
+            name.contains("ISS")
+                || name.contains("ZARYA")
+                || name.contains("TIANHE")
+                || name.contains("CSS")
+                || name.contains("HST")
+                || name.contains("HUBBLE")
+        }
+        "STARLINK" => name.contains("STARLINK"),
+        "GNSS" => {
+            name.contains("GPS")
+                || name.contains("GALILEO")
+                || name.contains("GLONASS")
+                || name.contains("BEIDOU")
+                || rec.regime.as_str() == "MEO"
+        }
+        "WEATHER" => {
+            name.contains("NOAA")
+                || name.contains("GOES")
+                || name.contains("METEOR")
+                || name.contains("METOP")
+                || name.contains("HIMAWARI")
+        }
+        "DEBRIS" => name.contains("DEB") || name.contains("R/B") || name.contains("COSMOS-2251") || name.contains("FENGYUN"),
+        _ => name.contains(&c),
+    }
 }
 
 #[wasm_bindgen]
@@ -72,8 +122,6 @@ impl OrbitalEngine {
         self.generated_unix_ms
     }
 
-    /// Propagate all pre-initialized satellites into flat `out_positions` (`[x,y,z]` Earth radii)
-    /// and `out_flags` (`bit 0 = valid`, `bits 1..2 = regime`). Returns valid object count.
     pub fn propagate_into(
         &self,
         unix_ms: f64,
@@ -86,6 +134,12 @@ impl OrbitalEngine {
     pub fn subsolar_scene_dir(&self, unix_ms: f64) -> Vec<f32> {
         let jd = unix_ms_to_jd(unix_ms);
         subsolar_scene_dir(jd).to_vec()
+    }
+
+    pub fn subsolar_geodetic(&self, unix_ms: f64) -> Vec<f32> {
+        let jd = unix_ms_to_jd(unix_ms);
+        let (lat, lon) = subsolar_geodetic(jd);
+        vec![lat as f32, lon as f32]
     }
 
     pub fn satellite_telemetry(&self, index: u32, unix_ms: f64) -> Result<JsValue, JsValue> {
@@ -105,6 +159,9 @@ impl OrbitalEngine {
         let ecef_pos = teme_to_ecef(sv.pos_teme_km, gmst);
         let ecef_vel = teme_vel_to_ecef(sv.pos_teme_km, sv.vel_teme_kms, gmst);
         let geo = ecef_to_geodetic_wgs84(ecef_pos);
+        let sun_ecef = subsolar_unit_ecef(jd);
+        let is_eclipsed = is_in_earth_shadow(ecef_pos, sun_ecef);
+        let scene_pos = ecef_km_to_scene_f32(ecef_pos);
         let speed_kms = (ecef_vel[0] * ecef_vel[0]
             + ecef_vel[1] * ecef_vel[1]
             + ecef_vel[2] * ecef_vel[2])
@@ -122,6 +179,14 @@ impl OrbitalEngine {
             inclination_deg: rec.inclination_deg,
             period_min: rec.period_minutes(),
             eccentricity: rec.eccentricity,
+            raan_deg: rec.raan_deg,
+            arg_pericenter_deg: rec.arg_pericenter_deg,
+            mean_anomaly_deg: rec.mean_anomaly_deg,
+            mean_motion: rec.mean_motion,
+            bstar: rec.bstar,
+            epoch_unix_ms: rec.epoch_unix_ms,
+            is_eclipsed,
+            scene_pos,
             regime: rec.regime.as_str().to_string(),
         };
 
@@ -129,8 +194,20 @@ impl OrbitalEngine {
             .map_err(|e| JsValue::from_str(&format!("Serialization error: {e}")))
     }
 
-    /// Compute 1 full orbital period trajectory in Earth-fixed normalized Three.js Y-up coords.
     pub fn predict_orbit_path(&self, index: u32, unix_ms: f64, samples: u32) -> Vec<f32> {
+        self.predict_orbit_arc(index, unix_ms, 0.0, 1.0, samples)
+    }
+
+    /// Compute orbital arc from `unix_ms + start_fraction * T` to `unix_ms + end_fraction * T`
+    /// in Earth-fixed normalized Three.js Y-up coordinates.
+    pub fn predict_orbit_arc(
+        &self,
+        index: u32,
+        unix_ms: f64,
+        start_fraction: f64,
+        end_fraction: f64,
+        samples: u32,
+    ) -> Vec<f32> {
         let idx = index as usize;
         let Some(rec) = self.records.get(idx) else {
             return Vec::new();
@@ -141,7 +218,8 @@ impl OrbitalEngine {
         let mut out = Vec::with_capacity((steps + 1) * 3);
 
         for s in 0..=steps {
-            let t_ms = unix_ms + (s as f64 / steps as f64) * period_ms;
+            let frac = start_fraction + (s as f64 / steps as f64) * (end_fraction - start_fraction);
+            let t_ms = unix_ms + frac * period_ms;
             if let Ok(sv) = sat.propagate_unix_ms(t_ms) {
                 let jd = unix_ms_to_jd(t_ms);
                 let gmst = gmst_rad_from_jd(jd);
@@ -155,19 +233,77 @@ impl OrbitalEngine {
         out
     }
 
+    /// Compute flat `[lat0, lon0, lat1, lon1, ...]` geodetic ground track over 1 orbital period.
+    pub fn predict_ground_track(&self, index: u32, unix_ms: f64, samples: u32) -> Vec<f32> {
+        let idx = index as usize;
+        let Some(rec) = self.records.get(idx) else {
+            return Vec::new();
+        };
+        let sat = &self.prepared[idx];
+        let period_ms = rec.period_minutes().clamp(30.0, 2_000.0) * 60_000.0;
+        let steps = samples.max(16) as usize;
+        let mut out = Vec::with_capacity((steps + 1) * 2);
+
+        for s in 0..=steps {
+            let t_ms = unix_ms + (s as f64 / steps as f64) * period_ms;
+            if let Ok(sv) = sat.propagate_unix_ms(t_ms) {
+                let jd = unix_ms_to_jd(t_ms);
+                let gmst = gmst_rad_from_jd(jd);
+                let ecef = teme_to_ecef(sv.pos_teme_km, gmst);
+                let geo = ecef_to_geodetic_wgs84(ecef);
+                if geo.lat_deg.is_finite() && geo.lon_deg.is_finite() {
+                    out.push(geo.lat_deg as f32);
+                    out.push(geo.lon_deg as f32);
+                }
+            }
+        }
+        out
+    }
+
     pub fn search_catalog(
         &self,
         query: &str,
         regime_mask: u8,
         limit: u32,
     ) -> Result<JsValue, JsValue> {
+        let res = self.search_catalog_window_inner(query, regime_mask, "ALL", 0, limit);
+        serde_wasm_bindgen::to_value(&res.hits)
+            .map_err(|e| JsValue::from_str(&format!("Search serialization error: {e}")))
+    }
+
+    pub fn search_catalog_window(
+        &self,
+        query: &str,
+        regime_mask: u8,
+        constellation: &str,
+        offset: u32,
+        limit: u32,
+    ) -> Result<JsValue, JsValue> {
+        let res = self.search_catalog_window_inner(query, regime_mask, constellation, offset, limit);
+        serde_wasm_bindgen::to_value(&res)
+            .map_err(|e| JsValue::from_str(&format!("Search window error: {e}")))
+    }
+
+    fn search_catalog_window_inner(
+        &self,
+        query: &str,
+        regime_mask: u8,
+        constellation: &str,
+        offset: u32,
+        limit: u32,
+    ) -> SearchWindowResponse {
         let q = query.trim().to_ascii_uppercase();
-        let max_hits = limit.clamp(1, 100) as usize;
+        let max_hits = limit.clamp(1, 200) as usize;
+        let skip = offset as usize;
+        let mut total = 0usize;
         let mut hits = Vec::with_capacity(max_hits);
 
         for (idx, rec) in self.records.iter().enumerate() {
             let bit = 1u8 << rec.regime.as_u8();
             if (regime_mask & bit) == 0 {
+                continue;
+            }
+            if !matches_constellation(rec, constellation) {
                 continue;
             }
             let matches = if q.is_empty() {
@@ -179,24 +315,63 @@ impl OrbitalEngine {
             };
 
             if matches {
-                hits.push(SearchHit {
+                if total >= skip && hits.len() < max_hits {
+                    hits.push(SearchHit {
+                        index: idx as u32,
+                        norad_id: rec.norad_id,
+                        name: rec.name.clone(),
+                        object_id: rec.object_id.clone(),
+                        regime: rec.regime.as_str().to_string(),
+                    });
+                }
+                total += 1;
+            }
+        }
+
+        SearchWindowResponse {
+            total: total as u32,
+            hits,
+        }
+    }
+
+    /// Returns up to 4 notable targets spanning different orbital regimes for quick jump-in.
+    pub fn featured_targets(&self) -> Result<JsValue, JsValue> {
+        let mut picked: Vec<SearchHit> = Vec::with_capacity(4);
+        let mut seen_regimes = 0u8;
+
+        // Prefer ISS (25544) first if present
+        if let Some((idx, rec)) = self.records.iter().enumerate().find(|(_, r)| r.norad_id == 25544) {
+            seen_regimes |= 1 << rec.regime.as_u8();
+            picked.push(SearchHit {
+                index: idx as u32,
+                norad_id: rec.norad_id,
+                name: rec.name.clone(),
+                object_id: rec.object_id.clone(),
+                regime: rec.regime.as_str().to_string(),
+            });
+        }
+
+        for (idx, rec) in self.records.iter().enumerate() {
+            let bit = 1u8 << rec.regime.as_u8();
+            if (seen_regimes & bit) == 0 {
+                seen_regimes |= bit;
+                picked.push(SearchHit {
                     index: idx as u32,
                     norad_id: rec.norad_id,
                     name: rec.name.clone(),
                     object_id: rec.object_id.clone(),
                     regime: rec.regime.as_str().to_string(),
                 });
-                if hits.len() >= max_hits {
+                if picked.len() >= 4 {
                     break;
                 }
             }
         }
 
-        serde_wasm_bindgen::to_value(&hits)
-            .map_err(|e| JsValue::from_str(&format!("Search serialization error: {e}")))
+        serde_wasm_bindgen::to_value(&picked)
+            .map_err(|e| JsValue::from_str(&format!("Featured targets error: {e}")))
     }
 
-    /// Ray-pick nearest visible satellite within `max_angle_rad` of ray `(ox,oy,oz) + t*(dx,dy,dz)`.
     #[allow(clippy::too_many_arguments)]
     pub fn pick_nearest(
         &self,

@@ -379,16 +379,25 @@ pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestErro
     push_sat(48274, "CSS (TIANHE)".into(), "2021-035A".into(), 15.612, 0.0004, 41.47, 130.0, 210.0, 45.0, 0.00014);
     push_sat(20580, "HST (HUBBLE)".into(), "1990-037B".into(), 15.145, 0.0003, 28.47, 215.0, 15.0, 90.0, 0.00008);
 
-    // 1,800 Walker LEO Constellation Shells (72 planes x 25 sats)
+    // 1,800 LEO Constellation, Weather & Debris Shells (72 planes x 25 sats)
     for plane in 0..72 {
         let raan = (plane as f64) * 5.0;
         let inc = if plane % 3 == 0 { 97.6 } else { 53.0 };
         let mm = if plane % 3 == 0 { 14.85 } else { 15.12 };
         for slot in 0..25 {
             let ma = ((slot as f64) * 14.4 + (plane as f64) * 2.5).rem_euclid(360.0);
+            let name = if plane % 12 == 0 && slot < 4 {
+                format!("NOAA-{} WEATHER", 15 + (plane / 12) * 2 + slot)
+            } else if plane % 6 == 1 && slot < 5 {
+                format!("COSMOS-2251 DEB-{plane:02}{slot:02}")
+            } else if plane % 9 == 2 && slot < 3 {
+                format!("FENGYUN-1C DEB-{plane:02}{slot:02}")
+            } else {
+                format!("STARLINK-{next_id}")
+            };
             push_sat(
                 next_id,
-                format!("LEO-WALKER-{plane:02}-{slot:02}"),
+                name,
                 format!("2026-{:03}A", (plane % 99) + 1),
                 mm,
                 0.0008,
@@ -407,9 +416,14 @@ pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestErro
         let raan = (plane as f64) * 60.0;
         for slot in 0..50 {
             let ma = ((slot as f64) * 7.2 + (plane as f64) * 15.0).rem_euclid(360.0);
+            let name = if plane % 2 == 0 {
+                format!("GPS BIIR-{:02} (PRN-{:02})", plane * 50 + slot + 1, (slot % 32) + 1)
+            } else {
+                format!("GALILEO-{:02}", plane * 50 + slot + 1)
+            };
             push_sat(
                 next_id,
-                format!("MEO-NAV-{plane:02}-{slot:02}"),
+                name,
                 format!("2025-{:03}B", plane + 10),
                 2.0056,
                 0.004,
@@ -423,12 +437,19 @@ pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestErro
         }
     }
 
-    // 300 GEO Belt Satellites (360 deg equatorial ring)
+    // 300 GEO Belt Satellites (Commercial + GOES Weather)
     for slot in 0..300 {
         let raan = (slot as f64) * 1.2;
+        let name = if slot % 20 == 0 {
+            format!("GOES-{} WEATHER", 16 + (slot / 20))
+        } else if slot % 2 == 0 {
+            format!("INTELSAT-{slot:03}")
+        } else {
+            format!("SES-{slot:03}")
+        };
         push_sat(
             next_id,
-            format!("GEO-COM-{slot:03}"),
+            name,
             format!("2024-{:03}C", (slot % 50) + 1),
             1.0027,
             0.0003,
@@ -447,7 +468,7 @@ pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestErro
         let inc = if slot % 2 == 0 { 63.4 } else { 26.5 };
         push_sat(
             next_id,
-            format!("HEO-MOLNIYA-{slot:03}"),
+            format!("MOLNIYA-3-{slot:03}"),
             format!("2023-{:03}D", (slot % 40) + 1),
             2.006,
             0.68,
@@ -468,6 +489,19 @@ pub fn seed_demo_catalog(store: &CatalogStore) -> Result<CatalogMeta, IngestErro
     };
 
     store.write_snapshot_and_meta(&snapshot, "demo", 200)
+}
+
+/// Imports a manually downloaded CelesTrak GP JSON file into `store`.
+pub fn import_catalog_from_file(store: &CatalogStore, path: &Path) -> Result<CatalogMeta, IngestError> {
+    let raw = fs::read_to_string(path)?;
+    let records = parse_omm_json(&raw)?;
+    let snapshot = CatalogSnapshot {
+        schema_version: 1,
+        generated_unix_ms: now_unix_ms(),
+        source: "celestrak:imported".to_string(),
+        records,
+    };
+    store.write_snapshot_and_meta(&snapshot, "imported", 200)
 }
 
 #[cfg(test)]
