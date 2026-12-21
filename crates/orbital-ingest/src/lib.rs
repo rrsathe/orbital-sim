@@ -545,4 +545,40 @@ mod tests {
             Err(IngestError::CircuitOpen(5_000_000))
         ));
     }
+
+    #[test]
+    fn demo_catalog_propagates_all_regimes_valid() {
+        let dir = std::env::temp_dir().join("orbital_sim_demo_test");
+        let _ = fs::remove_dir_all(&dir);
+        let store = CatalogStore::new(&dir);
+        let meta = seed_demo_catalog(&store).expect("seed demo catalog");
+        assert_eq!(meta.object_count, 2520);
+
+        let gz_bytes = store.read_gzip_bytes().unwrap().unwrap();
+        let snapshot = decode_gzip_snapshot(&gz_bytes).expect("decode demo snapshot");
+        let prepared: Vec<orbital_core::PreparedSatellite> = snapshot
+            .records
+            .iter()
+            .map(|r| orbital_core::PreparedSatellite::from_record(r).expect("valid SGP4 constants"))
+            .collect();
+
+        let mut positions = vec![0.0_f32; prepared.len() * 3];
+        let mut flags = vec![0_u8; prepared.len()];
+        let valid = orbital_core::propagate_batch(
+            &prepared,
+            now_unix_ms() as f64,
+            &mut positions,
+            &mut flags,
+        );
+        assert_eq!(valid, 2520);
+        for i in 0..prepared.len() {
+            let x = positions[i * 3];
+            let y = positions[i * 3 + 1];
+            let z = positions[i * 3 + 2];
+            let r = (x * x + y * y + z * z).sqrt();
+            assert!(r > 1.01, "sat {i} radius {r} <= 1.01 Earth radii");
+            assert_ne!(flags[i] & orbital_core::FLAG_VALID, 0);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -49,6 +49,10 @@ export interface WorkerFrameMessage {
     propMs: number;
 }
 
+export interface WorkerLoadedMessage {
+    type: 'loaded';
+}
+
 export interface WorkerReadyMessage {
     type: 'ready';
     count: number;
@@ -77,6 +81,7 @@ export interface WorkerErrorMessage {
 }
 
 export type WorkerOutgoingMessage =
+    | WorkerLoadedMessage
     | WorkerReadyMessage
     | WorkerFrameMessage
     | WorkerSearchResultMessage

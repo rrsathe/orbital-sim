@@ -83,10 +83,10 @@ function runStep(): void {
     scheduleTick();
 }
 
-async function bootstrap(): Promise<void> {
+async function bootstrap(snapshotUrl: string, wasmUrl: string): Promise<void> {
     try {
-        await init();
-        const response = await fetch('/api/catalog/snapshot');
+        await init({ module_or_path: wasmUrl });
+        const response = await fetch(snapshotUrl);
         if (!response.ok) {
             throw new Error(`Snapshot HTTP ${response.status}`);
         }
@@ -116,6 +116,7 @@ async function bootstrap(): Promise<void> {
 
 self.onmessage = (event: MessageEvent) => {
     const msg = event.data as
+        | { type: 'init'; snapshotUrl: string; wasmUrl: string }
         | { type: 'returnBuffers'; positions: Float32Array; flags: Uint8Array }
         | { type: 'setClock'; timeWarp?: number; paused?: boolean; simTimeMs?: number }
         | { type: 'search'; query: string; regimeMask: number; limit?: number }
@@ -131,6 +132,11 @@ self.onmessage = (event: MessageEvent) => {
               regimeMask: number;
               maxAngleRad: number;
           };
+
+    if (msg.type === 'init') {
+        void bootstrap(msg.snapshotUrl, msg.wasmUrl);
+        return;
+    }
 
     if (msg.type === 'returnBuffers') {
         freePositions = msg.positions;
@@ -203,4 +209,4 @@ self.onmessage = (event: MessageEvent) => {
     }
 };
 
-void bootstrap();
+self.postMessage({ type: 'loaded' });

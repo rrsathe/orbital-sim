@@ -106,14 +106,38 @@ export default function Dashboard({ appName, initialObjectCount, initialCacheAge
     }, []);
 
     useEffect(() => {
-        const worker = new Worker(new URL('../workers/propagator.worker.ts', import.meta.url), {
-            type: 'module',
-        });
+        const workerUrl = new URL('../workers/propagator.worker.ts', import.meta.url);
+        const wasmUrl = new URL('../wasm/orbital-wasm/orbital_wasm_bg.wasm', import.meta.url).href;
+        const snapshotUrl = `${window.location.origin}/api/catalog/snapshot`;
+
+        let worker: Worker;
+        let blobUrl: string | null = null;
+        try {
+            if (workerUrl.origin !== window.location.origin) {
+                const blob = new Blob([`import ${JSON.stringify(workerUrl.href)};`], {
+                    type: 'text/javascript',
+                });
+                blobUrl = URL.createObjectURL(blob);
+                worker = new Worker(blobUrl, { type: 'module' });
+            } else {
+                worker = new Worker(workerUrl, { type: 'module' });
+            }
+        } catch (err) {
+            setWorkerError(err instanceof Error ? err.message : 'Failed to start propagator worker');
+            return undefined;
+        }
+
         workerRef.current = worker;
+
+        worker.onerror = (ev: ErrorEvent) => {
+            setWorkerError(ev.message || 'Propagator worker error');
+        };
 
         worker.onmessage = (e: MessageEvent<WorkerOutgoingMessage>) => {
             const msg = e.data;
-            if (msg.type === 'ready') {
+            if (msg.type === 'loaded') {
+                worker.postMessage({ type: 'init', snapshotUrl, wasmUrl });
+            } else if (msg.type === 'ready') {
                 setObjectCount(msg.count);
                 worker.postMessage({ type: 'search', query: '', regimeMask: 0b1111, limit: 25 });
             } else if (msg.type === 'frame') {
@@ -158,6 +182,9 @@ export default function Dashboard({ appName, initialObjectCount, initialCacheAge
         return () => {
             worker.terminate();
             workerRef.current = null;
+            if (blobUrl) {
+                URL.revokeObjectURL(blobUrl);
+            }
         };
     }, []);
 

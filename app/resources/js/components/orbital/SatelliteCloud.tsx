@@ -85,22 +85,28 @@ export function SatelliteCloud({
     const geomRef = useRef<THREE.BufferGeometry>(null);
     const matRef = useRef<THREE.ShaderMaterial>(null);
 
-    const { positionsArray, flagsFloatArray, indexArray, uniforms } = useMemo(() => {
+    const uniforms = useMemo(
+        () => ({
+            uRegimeMask: { value: regimeMask },
+            uSelectedIndex: { value: selectedIndex ?? -1 },
+            uPixelRatio: {
+                value: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+            },
+        }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [],
+    );
+
+    const { positionsArray, flagsFloatArray, indexArray } = useMemo(() => {
         const len = Math.max(count, 1);
         const indices = new Float32Array(len);
         for (let i = 0; i < len; i++) {
             indices[i] = i;
         }
-        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
         return {
             positionsArray: new Float32Array(len * 3),
             flagsFloatArray: new Float32Array(len),
             indexArray: indices,
-            uniforms: {
-                uRegimeMask: { value: regimeMask },
-                uSelectedIndex: { value: -1 },
-                uPixelRatio: { value: dpr },
-            },
         };
     }, [count]);
 
