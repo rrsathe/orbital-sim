@@ -7,33 +7,32 @@
 @source not '../../target';
 
 @theme {
-    /* Deep Space & Mission Control Surfaces (George Railean Dribbble Palette) */
-    --color-void-950: #030304;
-    --color-void-900: #06090c;
-    --color-slate-panel: #133848;
-    --color-slate-border: #213947;
-    --color-slate-muted: #353634;
+    /* Deep Space & Obsidian Glass Surfaces */
+    --color-void-950: #030508;
+    --color-void-900: #070b12;
+    --color-slate-panel: #0f1622;
+    --color-slate-border: #1e293b;
+    --color-slate-muted: #334155;
 
-    /* Cool Metallic Neutrals */
-    --color-text-muted: #5a5b5e;
-    --color-text-secondary: #b2b6bb;
-    --color-text-primary: #cbd9e2;
+    /* Typography Neutrals */
+    --color-text-muted: #64748b;
+    --color-text-label: #7c8da6;
+    --color-text-secondary: #94a3b8;
+    --color-text-primary: #f1f5f9;
 
-    /* Signature Cyan Accents */
-    --color-cyan-dim: #3f778c;
-    --color-cyan-signal: #488097;
+    /* Operational Accents & Orbit Regimes */
     --color-cyan-glow: #38bdf8;
-
-    /* Semantic Orbit Regimes & Alert Severities */
     --color-orbit-leo: #38bdf8;
-    --color-orbit-meo: #818cf8;
-    --color-orbit-geo: #34d399;
-    --color-orbit-heo: #f472b6;
-    --color-alert-warn: #f59e0b;
-    --color-alert-crit: #ef4444;
+    --color-orbit-meo: #f59e0b;
+    --color-orbit-geo: #a78bfa;
+    --color-orbit-heo: #fb7185;
+    --color-nominal: #10b981;
+    --color-alert-warn: #f97316;
+    --color-alert-crit: #f43f5e;
 
     /* Typography */
-    --font-sans: 'Inter', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -44,7 +43,67 @@ body,
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #030304;
-    color: #cbd9e2;
+    background: radial-gradient(circle at 50% 48%, #070b12 0%, #030508 68%);
+    color: #f1f5f9;
     overflow: hidden;
+    font-family: var(--font-sans);
+}
+
+.hud-glass {
+    background: rgba(8, 12, 20, 0.74);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+.hud-subcard {
+    background: rgba(15, 22, 34, 0.62);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.hud-brackets::before,
+.hud-brackets::after {
+    content: '';
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.hud-brackets::before {
+    top: -1px;
+    left: -1px;
+    border-top: 1.5px solid rgba(148, 163, 184, 0.4);
+    border-left: 1.5px solid rgba(148, 163, 184, 0.4);
+}
+
+.hud-brackets::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 1.5px solid rgba(148, 163, 184, 0.4);
+    border-right: 1.5px solid rgba(148, 163, 184, 0.4);
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Precision thin aerospace scrollbars */
+.hud-scroll::-webkit-scrollbar {
+    width: 4px;
+}
+
+.hud-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.22);
+    border-radius: 2px;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(56, 189, 248, 0.45);
 }
