@@ -39,8 +39,11 @@ pub struct PreparedSatellite {
 
 impl PreparedSatellite {
     pub fn from_record(record: &OmmRecord) -> Result<Self, PropagationError> {
+        let elements = record
+            .to_sgp4_elements()
+            .ok_or(PropagationError::InvalidElements)?;
         let constants =
-            Constants::from_elements(&record.elements).map_err(|_| PropagationError::InvalidElements)?;
+            Constants::from_elements(&elements).map_err(|_| PropagationError::InvalidElements)?;
         Ok(Self {
             norad_id: record.norad_id,
             epoch_unix_ms: record.epoch_unix_ms,

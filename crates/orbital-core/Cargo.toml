@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 default = ["std"]
 std = ["sgp4/std", "serde/std", "postcard/use-std"]
+wasm-libm = ["sgp4/libm"]
 
 [dependencies]
 hifitime = { version = "4.3", default-features = false }

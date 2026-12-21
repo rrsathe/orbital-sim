@@ -165,6 +165,19 @@ impl CatalogStore {
     }
 }
 
+pub fn parse_omm_json(json: &str) -> Result<Vec<OmmRecord>, IngestError> {
+    let elements: Vec<sgp4::Elements> = serde_json::from_str(json)?;
+    Ok(deduplicate_elements(elements))
+}
+
+pub fn decode_gzip_snapshot(gz_bytes: &[u8]) -> Result<CatalogSnapshot, IngestError> {
+    use std::io::Read;
+    let mut decoder = flate2::read::GzDecoder::new(gz_bytes);
+    let mut postcard_bytes = Vec::new();
+    decoder.read_to_end(&mut postcard_bytes)?;
+    Ok(postcard::from_bytes(&postcard_bytes)?)
+}
+
 pub fn now_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -352,7 +365,13 @@ mod tests {
         let deduped = deduplicate_elements(vec![older, newer, other]);
         assert_eq!(deduped.len(), 2);
         assert_eq!(deduped[0].norad_id, 25544);
-        assert_eq!(deduped[0].elements.datetime.date().to_string(), "2026-12-21");
+        let expected_ms = sgp4::chrono::NaiveDate::from_ymd_opt(2026, 12, 21)
+            .unwrap()
+            .and_hms_opt(6, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis() as f64;
+        assert_eq!(deduped[0].epoch_unix_ms, expected_ms);
     }
 
     #[test]

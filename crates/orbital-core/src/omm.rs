@@ -55,7 +55,8 @@ impl OrbitRegime {
     }
 }
 
-/// Compact, postcard-serializable orbital mean-element record wrapping `sgp4::Elements`.
+/// Compact, postcard-serializable orbital mean-element record.
+/// Uses explicit typed fields (no `deserialize_any`) for zero-overhead `postcard` binary encoding.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OmmRecord {
     pub norad_id: u32,
@@ -63,8 +64,18 @@ pub struct OmmRecord {
     pub object_id: String,
     pub epoch_jd: f64,
     pub epoch_unix_ms: f64,
+    pub mean_motion: f64,
+    pub eccentricity: f64,
+    pub inclination_deg: f64,
+    pub raan_deg: f64,
+    pub arg_pericenter_deg: f64,
+    pub mean_anomaly_deg: f64,
+    pub bstar: f64,
+    pub mean_motion_dot: f64,
+    pub mean_motion_ddot: f64,
+    pub rev_at_epoch: u64,
+    pub element_set_no: u64,
     pub regime: OrbitRegime,
-    pub elements: sgp4::Elements,
 }
 
 impl OmmRecord {
@@ -76,7 +87,6 @@ impl OmmRecord {
             .unwrap_or_else(|| alloc::format!("NORAD-{norad_id}"));
         let object_id = elements.international_designator.clone().unwrap_or_default();
 
-        // `sgp4::Elements::datetime` is a `chrono::NaiveDateTime` in UTC.
         let epoch_unix_ms = elements.datetime.and_utc().timestamp_millis() as f64;
         let epoch_jd = unix_ms_to_jd(epoch_unix_ms);
         let regime = OrbitRegime::classify(
@@ -91,14 +101,55 @@ impl OmmRecord {
             object_id,
             epoch_jd,
             epoch_unix_ms,
+            mean_motion: elements.mean_motion,
+            eccentricity: elements.eccentricity,
+            inclination_deg: elements.inclination,
+            raan_deg: elements.right_ascension,
+            arg_pericenter_deg: elements.argument_of_perigee,
+            mean_anomaly_deg: elements.mean_anomaly,
+            bstar: elements.drag_term,
+            mean_motion_dot: elements.mean_motion_dot,
+            mean_motion_ddot: elements.mean_motion_ddot,
+            rev_at_epoch: elements.revolution_number,
+            element_set_no: elements.element_set_number,
             regime,
-            elements,
         }
     }
 
+    pub fn to_sgp4_elements(&self) -> Option<sgp4::Elements> {
+        let millis = self.epoch_unix_ms as i64;
+        let secs = millis.div_euclid(1_000);
+        let nsecs = (millis.rem_euclid(1_000) as u32) * 1_000_000;
+        let datetime = sgp4::chrono::DateTime::from_timestamp(secs, nsecs)?.naive_utc();
+
+        Some(sgp4::Elements {
+            object_name: Some(self.name.clone()),
+            international_designator: if self.object_id.is_empty() {
+                None
+            } else {
+                Some(self.object_id.clone())
+            },
+            norad_id: self.norad_id as u64,
+            classification: sgp4::Classification::Unclassified,
+            datetime,
+            mean_motion_dot: self.mean_motion_dot,
+            mean_motion_ddot: self.mean_motion_ddot,
+            drag_term: self.bstar,
+            element_set_number: self.element_set_no,
+            inclination: self.inclination_deg,
+            right_ascension: self.raan_deg,
+            eccentricity: self.eccentricity,
+            argument_of_perigee: self.arg_pericenter_deg,
+            mean_anomaly: self.mean_anomaly_deg,
+            mean_motion: self.mean_motion,
+            revolution_number: self.rev_at_epoch,
+            ephemeris_type: 0,
+        })
+    }
+
     pub fn period_minutes(&self) -> f64 {
-        if self.elements.mean_motion > 0.0 {
-            1_440.0 / self.elements.mean_motion
+        if self.mean_motion > 0.0 {
+            1_440.0 / self.mean_motion
         } else {
             0.0
         }
